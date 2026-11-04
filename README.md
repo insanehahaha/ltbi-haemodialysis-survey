@@ -2,7 +2,7 @@
 
 This repository contains the analysis code for the study:
 
-> Knowledge and practice of latent tuberculosis infection screening in haemodialysis units: a cross-sectional survey of physicians in Türkiye.
+> Latent tuberculosis infection screening in haemodialysis units: a physician survey.
 
 The study is a cross-sectional online survey of physicians (nephrologists, internists and certified general practitioners) working in haemodialysis units in Türkiye. The code reproduces every number, table and figure reported in the article.
 
@@ -48,7 +48,7 @@ python çıktılar/kodlar/06_kontrol.py
 | `02_tanimlayici.py` | Descriptive statistics, internal consistency (KR-20, Cronbach's alpha), group comparisons, correlations, exploratory comparisons with Benjamini–Hochberg correction |
 | `03_modeller.py` | Linear regression models with HC3 standard errors for the knowledge score; Firth penalized logistic regression for LTBI screening; sensitivity analyses with strict scoring |
 | `04_tablolar.py` | Tables 1–4 and Supplementary Tables S1–S3 (Word) |
-| `05_sekiller.py` | Figure 1 (vector PDF, 169 mm wide, with a PNG preview) |
+| `05_sekiller.py` | Supplementary Figure S1 (vector PDF, 169 mm wide, with a PNG preview) |
 | `06_kontrol.py` | Compares every reported number with values obtained in two independent analyses in R and produces a verification ledger |
 
 Outputs are written to `çıktılar/veri`, `çıktılar/tablolar` and `çıktılar/şekiller`.
