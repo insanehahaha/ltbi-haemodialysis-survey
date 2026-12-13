@@ -1,5 +1,5 @@
 # 01_veri_hazirlama.py
-# python 3.11.17, paket sürümleri requirements.txt dosyasında
+# python 3.11.18, paket sürümleri requirements.txt dosyasında
 #
 # bu dosya ham anket verisini (google formdan indirdiğimiz csv) okur
 # cevap anahtarını ve puanlama kurallarını uygular
@@ -84,18 +84,20 @@ cevap_anahtari = {
     "E2": "LTBI tedavisi seçenekleri",
 }
 
-# puanlama kuralları:
+# sorular tek yanıtlı tasarlanmıştı ama form birden fazla seçenek işaretlemeye izin verdi
+# çoklu işaretlemenin nasıl puanlanacağı etik başvurudaki puanlama planında yazılı değildi
+#
+# birincil puanlama (katı kural):
 #   boş bırakılmışsa -> eksik veri
 #   tek seçenek işaretlenmişse -> doğruysa 1, değilse 0 ("bilmiyorum" da 0)
-#   iki seçenek işaretlenmişse -> biri doğruysa 1, değilse 0
-#   üç ve üzeri seçenek -> 0
-#   D1 için ek kural: TST ve IGRA birlikte işaretlenmişse "her ikisi" demektir
+#   birden fazla seçenek işaretlenmişse -> 0 (içinde doğru seçenek olsa bile)
+#   D1 için ek kural: TST ve IGRA birlikte işaretlenmişse "her ikisi" demektir, doğru sayılır
 #   (ama yanında "bilmiyorum" ya da "hiçbiri" varsa bu kural uygulanmaz)
 #
-# kati_mi=True verildiğinde duyarlılık analizi için katı kural uygulanır:
-#   birden fazla seçenek işaretlenmişse doğrudan 0 (D1 kuralı yine geçerli)
+# esnek_mi=True verildiğinde duyarlılık analizi için esnek kural uygulanır:
+#   iki seçenek işaretlenmişse biri doğruysa 1, üç ve üzeri seçenek 0
 
-def soruyu_puanla(soru, hucre, kati_mi=False):
+def soruyu_puanla(soru, hucre, esnek_mi=False):
     secenekler = secenekleri_ayir(hucre)
     if secenekler is None:
         return np.nan
@@ -110,10 +112,7 @@ def soruyu_puanla(soru, hucre, kati_mi=False):
     if len(secenekler) == 1:
         return 1 if dogru_var_mi else 0
 
-    if kati_mi:
-        return 0
-
-    if len(secenekler) == 2:
+    if esnek_mi and len(secenekler) == 2:
         return 1 if dogru_var_mi else 0
 
     return 0
@@ -136,7 +135,7 @@ senaryo_sorulari = ["E1", "E2"]
 
 for soru in bilgi_sorulari + senaryo_sorulari:
     veri[soru] = ham[soru].apply(lambda h: soruyu_puanla(soru, h))
-    veri[soru + "_kati"] = ham[soru].apply(lambda h: soruyu_puanla(soru, h, kati_mi=True))
+    veri[soru + "_esnek"] = ham[soru].apply(lambda h: soruyu_puanla(soru, h, esnek_mi=True))
     veri[soru + "_bilmiyorum"] = ham[soru].apply(bilmiyorum_mu)
 
 
@@ -156,6 +155,19 @@ def coklu_isaret_mi(soru, hucre):
 for soru in bilgi_sorulari + senaryo_sorulari:
     veri[soru + "_coklu"] = ham[soru].apply(lambda h: coklu_isaret_mi(soru, h))
 
+
+# D1'de TST ve IGRA kuralıyla "her ikisi" sayılan çoklu işaretlemeler (1 / 0)
+# ("TST;IGRA" ve "TST;IGRA;Her ikisi"; iki puanlama kuralında da doğru)
+
+def d1_birlikte_mi(hucre):
+    secenekler = secenekleri_ayir(hucre)
+    if secenekler is None:
+        return np.nan
+    return 1 if len(secenekler) > 1 and coklu_isaret_mi("D1", hucre) == 0 else 0
+
+
+veri["D1_tst_igra_birlikte"] = ham["D1"].apply(d1_birlikte_mi)
+
 # çok sayıda sütun eklendiği için tabloyu yeniden düzenliyoruz (pandas uyarısını önler)
 veri = veri.copy()
 
@@ -169,12 +181,12 @@ for soru in ["D5", "D6"]:
 # bilgi skoru: 10 sorunun toplamı
 # min_count=10 şunu sağlıyor: 10 sorunun hepsi yanıtlanmamışsa skor hesaplanmıyor (eksik kalıyor)
 veri["bilgi_skoru"] = veri[bilgi_sorulari].sum(axis=1, min_count=10)
-veri["bilgi_skoru_kati"] = veri[[s + "_kati" for s in bilgi_sorulari]].sum(axis=1, min_count=10)
+veri["bilgi_skoru_esnek"] = veri[[s + "_esnek" for s in bilgi_sorulari]].sum(axis=1, min_count=10)
 veri["bilmiyorum_sayisi"] = veri[[s + "_bilmiyorum" for s in bilgi_sorulari]].sum(axis=1, min_count=10)
 
 # senaryo skoru: iki senaryonun toplamı, ikisi de yanıtlanmışsa hesaplanıyor
 veri["senaryo_skoru"] = veri[senaryo_sorulari].sum(axis=1, min_count=2)
-veri["senaryo_skoru_kati"] = veri[[s + "_kati" for s in senaryo_sorulari]].sum(axis=1, min_count=2)
+veri["senaryo_skoru_esnek"] = veri[[s + "_esnek" for s in senaryo_sorulari]].sum(axis=1, min_count=2)
 
 # bilgi skoru kategorileri sadece tanımlayıcı amaçla kullanılıyor
 veri["bilgi_kategori"] = pd.cut(veri["bilgi_skoru"], bins=[-1, 4, 7, 10],
@@ -257,6 +269,7 @@ veri["merkez_3grup"] = veri["merkez_4grup"].replace({
 
 # hasta sayısı, "bilmiyorum" yanıtı eksik
 veri["hasta_sayisi"] = ham["A5"].apply(tek_yanit).replace({"Bilmiyorum": np.nan})
+veri["hasta_sayisi_bilmiyorum"] = (ham["A5"].apply(tek_yanit) == "Bilmiyorum").astype(int)
 
 # ayrı izolasyon alanı, "Evet;Hayır" çelişkili olduğu için eksik
 veri["izolasyon_alani"] = ham["A6"].apply(tek_yanit)
@@ -280,18 +293,6 @@ veri["transplant_rutin"] = (veri["transplant_degerlendirme"] == "Evet, rutin").a
 # yazılı protokol: evet 1, hayır ve bilmiyorum 0, boş bırakılmışsa eksik
 veri["protokol_var"] = (veri["yazili_protokol"] == "Evet").astype(float)
 veri.loc[veri["yazili_protokol"].isna(), "protokol_var"] = np.nan
-
-# çalışma ortamı (keşifsel analiz): branş ile merkez tipini birleştiriyoruz
-def calisma_ortami(satir):
-    if satir["brans"] == "Nefroloji" and satir["merkez_3grup"] == "Akademik":
-        return "Nephrologist, academic"
-    if satir["brans"] == "Nefroloji":
-        return "Nephrologist, state/private"
-    if satir["brans"] == "İç hastalıkları":
-        return "Internist"
-    return "General practitioner"
-
-veri["calisma_ortami"] = veri.apply(calisma_ortami, axis=1)
 
 
 # ---------------------------------------------------------------

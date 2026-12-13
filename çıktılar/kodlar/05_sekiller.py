@@ -1,21 +1,18 @@
 # 05_sekiller.py
-# python 3.11.17, paket sürümleri requirements.txt dosyasında
+# python 3.11.18, paket sürümleri requirements.txt dosyasında
 #
-# bu dosya ek materyaldeki şekli PDF olarak hazırlar
-# dergi (Journal of Nephrology) ana metinde en fazla 4 tablo ya da şekil kabul ediyor, makalede 4 tablo var
-# bu yüzden likert şekli ana metinden çıkarıldı, ek materyalde Supplementary Figure S1 olarak yer alıyor
-# PDF vektörel olduğu için çözünürlük sorunu yok, yazılar seçilebilir kalıyor
-# şekil genişliği 169 mm, derginin çift sütun genişliği olan 178 mm'nin altında
-# önceki makalelerimizdeki biçim:
+# bu dosya makaledeki şekli hazırlar
+#   şekil 1: likert maddeleri, a paneli farkındalık ve öz-yeterlik, b paneli bariyerler ve tutumlar
+#
+# biçim derginin şekil kurallarına göre:
+#   genişlik 174 mm (tam sayfa genişliği), yükseklik 234 mm sınırının altında
+#   yazılar en az 8 punto, yazı tipi Arial (yoksa aynı ölçülerdeki Liberation Sans), dosyaya gömülü
+#   panel harfleri küçük ve kalın (a, b)
 #   şeklin içinde başlık yok, başlık şekil altyazısında yazılacak
-#   birden fazla panel varsa sol üstte büyük harf (A, B), dergi panel harflerini böyle istiyor
 #   beyaz arka plan, sadece sol ve alt eksen çizgisi, açık renk ızgara
-#   açıklama kutusu (legend) çerçevesiz ve grafiğin içinde
-#   yazı tipi Arial
+#   açıklama kutusu (legend) çerçevesiz
 #
-#   ek şekil S1: likert maddeleri, A paneli farkındalık ve öz-yeterlik, B paneli engeller ve tutumlar
-#
-# çıktı: çıktılar/şekiller/FigureS1.pdf (ek materyale konacak dosya) ve FigureS1_onizleme.png (sadece göz atmak için)
+# çıktı: çıktılar/şekiller/Fig1.eps ve Fig1.pdf (vektörel), Fig1_onizleme.png (sadece göz atmak için)
 
 from pathlib import Path
 
@@ -47,8 +44,9 @@ plt.rcParams.update({
     "figure.facecolor": "white",
     "axes.facecolor": "white",
     "legend.frameon": False,
-    # yazı tipi PDF'in içine gömülüyor (Type 42 = TrueType), yazılar düzenlenebilir kalıyor
+    # yazı tipi dosyanın içine gömülüyor (Type 42 = TrueType), yazılar düzenlenebilir kalıyor
     "pdf.fonttype": 42,
+    "ps.fonttype": 42,
 })
 
 # renkler
@@ -62,7 +60,8 @@ CM = 1 / 2.54
 
 
 def kaydet(sekil, ad):
-    # vektörel PDF, sayfa boyutu şekil boyutuyla aynı (kırpma yapılmıyor ki genişlik 169 mm'de kalsın)
+    # vektörel EPS ve PDF, sayfa boyutu şekil boyutuyla aynı (kırpma yapılmıyor ki genişlik 174 mm'de kalsın)
+    sekil.savefig(sekil_klasoru / f"{ad}.eps", format="eps", facecolor="white")
     sekil.savefig(sekil_klasoru / f"{ad}.pdf", format="pdf", facecolor="white")
     # önizleme için küçük png kopyası
     sekil.savefig(sekil_klasoru / f"{ad}_onizleme.png", dpi=150, facecolor="white")
@@ -70,7 +69,7 @@ def kaydet(sekil, ad):
 
 
 # ---------------------------------------------------------------
-# ek şekil S1: likert maddeleri (ayrışan yığılmış çubuk)
+# şekil 1: likert maddeleri (ayrışan yığılmış çubuk)
 # ---------------------------------------------------------------
 # katılmıyorum tarafı sıfırın soluna, katılıyorum tarafı sağına çiziliyor
 # kararsızların yarısı sola yarısı sağa
@@ -119,8 +118,8 @@ def likert_ciz(eksen, etiketler):
         katilan = yuzdeler[i, 3] + yuzdeler[i, 4]
         sol_uc = -(katilmayan + yuzdeler[i, 2] / 2)
         sag_uc = katilan + yuzdeler[i, 2] / 2
-        eksen.text(sol_uc - 2, y[i], f"{katilmayan:.0f}%", ha="right", va="center", fontsize=7)
-        eksen.text(sag_uc + 2, y[i], f"{katilan:.0f}%", ha="left", va="center", fontsize=7)
+        eksen.text(sol_uc - 2, y[i], f"{katilmayan:.0f}%", ha="right", va="center", fontsize=8)
+        eksen.text(sag_uc + 2, y[i], f"{katilan:.0f}%", ha="left", va="center", fontsize=8)
 
     eksen.axvline(0, color="black", linewidth=0.8)
     eksen.set_yticks(y)
@@ -133,8 +132,7 @@ def likert_ciz(eksen, etiketler):
     eksen.set_axisbelow(True)
 
 
-# genişlik 16.9 cm (derginin çift sütun genişliği 17.8 cm'nin altında)
-sekil, (eksen_a, eksen_b) = plt.subplots(2, 1, figsize=(16.9 * CM, 15 * CM),
+sekil, (eksen_a, eksen_b) = plt.subplots(2, 1, figsize=(17.4 * CM, 15 * CM),
                                          gridspec_kw={"height_ratios": [6, 9], "hspace": 0.25})
 likert_ciz(eksen_a, likert_etiketleri_a)
 likert_ciz(eksen_b, likert_etiketleri_b)
@@ -142,7 +140,7 @@ eksen_b.set_xlabel("Physicians (%)")
 eksen_a.legend(loc="lower center", bbox_to_anchor=(0.5, 1.05), ncol=5, fontsize=8, handlelength=1.2)
 
 # kenar boşlukları: madde etiketleri, açıklama kutusu ve yüzde yazıları sayfanın içinde kalacak şekilde ayarlanıyor
-# (birkaç turda ölçüp boşlukları düzeltiyoruz, böylece sayfa boyutu 16.9 x 15 cm olarak kalıyor)
+# (birkaç turda ölçüp boşlukları düzeltiyoruz, böylece sayfa boyutu 17.4 x 15 cm olarak kalıyor)
 sol, sag, ust, alt = 0.35, 0.97, 0.91, 0.08
 for _ in range(5):
     sekil.subplots_adjust(left=sol, right=sag, top=ust, bottom=alt)
@@ -155,16 +153,15 @@ for _ in range(5):
     ust -= kutu.y1 / yukseklik - 0.985
 sekil.subplots_adjust(left=sol, right=sag, top=ust, bottom=alt)
 # panel harfleri madde etiketlerinin en soluna, her panelin sol üstüne
-# 11 punto kalın harf yaklaşık 2.8 mm yüksekliğinde, dergi en az 2 mm istiyor
 sekil.canvas.draw()
 cizici = sekil.canvas.get_renderer()
 en_sol = min(e.get_tightbbox(cizici).x0 for e in [eksen_a, eksen_b])
 en_sol = sekil.transFigure.inverted().transform((en_sol, 0))[0]
-for eksen, harf in [(eksen_a, "A"), (eksen_b, "B")]:
+for eksen, harf in [(eksen_a, "a"), (eksen_b, "b")]:
     kutu = eksen.get_position()
     sekil.text(en_sol, kutu.y1 + 0.01, harf, fontsize=11, fontweight="bold", ha="left", va="bottom")
 
-kaydet(sekil, "FigureS1")
+kaydet(sekil, "Fig1")
 
 
 print("şekil kaydedildi:", sekil_klasoru)

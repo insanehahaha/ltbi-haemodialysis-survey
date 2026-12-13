@@ -1,18 +1,30 @@
 # 06_kontrol.py
-# python 3.11.17, paket sürümleri requirements.txt dosyasında
+# python 3.11.18, paket sürümleri requirements.txt dosyasında
 #
-# bu dosya 02 ve 03'ün ürettiği sayıları, daha önce iki bağımsız denetimde bulunan değerlerle karşılaştırır
-#   denetim 1: R ile yapılan istatistik denetimi (lm + sandwich HC3, kruskal.test, wilcox.test)
-#             Firth modeli için R'daki logistf ile doğrulanmış firthlogist
-#   denetim 2: ham veriden sıfırdan, farklı bir kodla yapılan ikinci R tekrarı
-# ayrıca Word tablolarındaki ve ek tablolardaki birkaç hücreyi de okuyup aynı referanslarla karşılaştırır
+# bu dosya 02, 03 ve 07'nin ürettiği sayıları bağımsız tekrarın sonuçlarıyla karşılaştırır
+#   bağımsız tekrar: bagimsiz_tekrar.R (R 4.3.3, yalnızca temel R)
+#     ham anket verisinden başlar, python kodlarından hiçbir şey okumaz
+#     puanlama, skorlar, karşılaştırmalar, doğrusal modeller (HC3 elle) ve
+#     Firth modelleri (cezalı olabilirlik elle yazıldı) ayrı bir kodla yeniden hesaplanır
+#   çıktısı çıktılar/veri/bagimsiz_tekrar_R.tsv dosyasıdır; bu dosya onu okur, R'ı çalıştırmaz
 #
-# referans değerler denetim çıktılarından aynen alındı
+# iki tür kontrol yapılır
+#   1. sayı defteri: python sayı defterlerindeki her sayının R'daki karşılığı varsa karşılaştırılır
+#      python defterleri yuvarlanmış değer tutar; R değeri yuvarlama payı içinde olmalıdır
+#   2. tablo hücreleri: Word tablolarındaki hücreler okunur,
+#      R değerlerinden bu dosyada ayrıca biçimlendirilen metinle karşılaştırılır
+#
+# bağımsız tekrar aynı ham veriyle ve aynı analiz kararlarıyla yapılır;
+# kodlama ve hesap hatalarını yakalar, analiz kararının doğruluğunu sınamaz
 #
 # çıktı: çıktılar/veri/sayi_defteri.xlsx
-#   her satırda: sayının ne olduğu, bizim değerimiz, referans değer, kaynak, uyuyor mu
+#   sayilar sayfası: anahtar, python değeri, R değeri, yuvarlama hanesi, fark, durum
+#   tablo_hucreleri sayfası: tablo, satır, tablodaki metin, beklenen metin, durum
 
+import csv
 import json
+import re
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -23,257 +35,268 @@ veri_klasoru = kod_klasoru.parent / "veri"
 tablo_klasoru = kod_klasoru.parent / "tablolar"
 
 sayilar = {}
-sayilar.update(json.load(open(veri_klasoru / "sayilar_02.json", encoding="utf-8")))
-sayilar.update(json.load(open(veri_klasoru / "sayilar_03.json", encoding="utf-8")))
+for dosya in ["sayilar_02.json", "sayilar_03.json", "sayilar_07.json"]:
+    sayilar.update(json.load(open(veri_klasoru / dosya, encoding="utf-8")))
 
-R1 = "Denetim 1 (R)"
-R2 = "Denetim 2 (R, bağımsız tekrar)"
-R3 = "Ham veriden ayrı sayım (farklı kod)"
+R = {}
+with open(veri_klasoru / "bagimsiz_tekrar_R.tsv", encoding="utf-8") as f:
+    for i, satir in enumerate(csv.reader(f, delimiter="\t")):
+        if i > 0:
+            R[satir[0]] = float(satir[1])
 
-# her satır: (anahtar, açıklama, referans değer, tolerans, kaynak)
-# tolerans: yuvarlanmış değer ile referans arasında kabul edilen en büyük fark
-referanslar = [
-    # katılımcılar
-    ("toplam_katilimci", "Yanıt veren hekim", 126, 0, R2),
-    ("T1|brans|Nefroloji|n", "Nefrolog sayısı", 71, 0, R2),
-    ("T1|brans|İç hastalıkları|n", "İç hastalıkları uzmanı sayısı", 20, 0, R2),
-    ("T1|brans|Pratisyen hekim|n", "Pratisyen hekim sayısı", 35, 0, R2),
-    ("T1|merkez_4grup|Üniversite|n", "Üniversite hastanesi", 27, 0, R2),
-    ("T1|merkez_4grup|Eğitim-Araştırma|n", "Eğitim ve araştırma hastanesi", 34, 0, R2),
-    ("T1|merkez_4grup|Devlet|n", "Devlet hastanesi", 37, 0, R2),
-    ("T1|merkez_4grup|Özel|n", "Özel merkez", 28, 0, R2),
-    ("T1|tb_olgusu|Evet|n", "Ünitede TB olgusu: evet", 21, 0, R2),
-    ("T1|yazili_protokol|Evet|n", "Yazılı protokol: evet", 15, 0, R2),
-    ("T1|yazili_protokol|Bilmiyorum|n", "Yazılı protokol: bilmiyorum", 42, 0, R2),
-    ("T1|egitim|Evet|n", "Son 2 yılda eğitim: evet", 7, 0, R2),
-    ("T1|hd_deneyimi|>10|n", "HD deneyimi >10 yıl", 59, 0, R2),
-    ("T1|transplant_degerlendirme|Evet, rutin|n", "Transplant değerlendirmesi rutin", 65, 0, R2),
-    ("cramer_v_brans_merkez", "Branş x merkez Cramér V", 0.61088, 0.0005, R2),
 
-    # bilgi maddeleri
-    ("T2|D1|dogru_yuzde", "D1 doğru %", 71.43, 0.05, R2),
-    ("T2|D2|dogru_yuzde", "D2 doğru %", 71.43, 0.05, R2),
-    ("T2|D3|dogru_yuzde", "D3 doğru %", 82.54, 0.05, R2),
-    ("T2|D4|dogru_yuzde", "D4 doğru %", 94.44, 0.05, R2),
-    ("T2|D5|dogru_yuzde", "D5 doğru %", 42.4, 0.05, R2),
-    ("T2|D6|dogru_yuzde", "D6 doğru %", 44.44, 0.05, R2),
-    ("T2|D7|dogru_yuzde", "D7 doğru %", 62.4, 0.05, R2),
-    ("T2|D8|dogru_yuzde", "D8 doğru %", 71.2, 0.05, R2),
-    ("T2|D9|dogru_yuzde", "D9 doğru %", 93.65, 0.05, R2),
-    ("T2|D10|dogru_yuzde", "D10 doğru %", 67.46, 0.05, R2),
-    ("T2|E1|dogru_yuzde", "E1 doğru %", 85.6, 0.05, R2),
-    ("T2|E2|dogru_yuzde", "E2 doğru %", 87.2, 0.05, R2),
-    ("T2|D1|brans_p", "D1 branşa göre p", 0.0440, 0.0001, R1),
-    ("T2|D3|brans_p", "D3 branşa göre p (Fisher)", 0.0013, 0.0001, R1),
-    ("T2|D8|brans_p", "D8 branşa göre p", 0.0011, 0.0001, R1),
-    ("T2|D6|brans_p", "D6 branşa göre p", 0.0642, 0.0001, R1),
-    ("T2|D7|brans_p", "D7 branşa göre p", 0.0555, 0.0001, R1),
+# ---------------------------------------------------------------
+# 1. sayı defteri
+# ---------------------------------------------------------------
+# python defterindeki değerin kaç haneye yuvarlandığı anahtarın sonundan belli
 
-    # skorlar
-    ("skor|bilgi_skoru|n", "Bilgi skoru olan hekim", 123, 0, R2),
-    ("skor|bilgi_skoru|ortalama", "Bilgi skoru ortalama", 7.0488, 0.005, R2),
-    ("skor|bilgi_skoru|ss", "Bilgi skoru SS", 2.2647, 0.005, R2),
-    ("skor|bilgi_skoru|ortanca", "Bilgi skoru ortanca", 8, 0, R2),
-    ("skor|bilgi_skoru|q1", "Bilgi skoru 1. çeyrek", 6, 0, R2),
-    ("skor|bilgi_skoru|q3", "Bilgi skoru 3. çeyrek", 9, 0, R2),
-    ("kr20", "KR-20", 0.72093, 0.0005, R2),
-    ("skor|bilgi_skoru_kati|ortalama", "Katı bilgi skoru ortalama", 6.9512, 0.005, R2),
-    ("coklu|katilimci_n", "Bilgi/senaryo maddelerinde birden fazla seçenek işaretleyen katılımcı", 17, 0, R3),
-    ("coklu|madde_yaniti_n", "Birden fazla seçenek işaretlenen madde yanıtı", 22, 0, R3),
-    ("coklu|yanitlanan_madde_n", "Yanıtlanan bilgi/senaryo madde yanıtı", 1507, 0, R3),
-    ("kati|bilgi_skoru_degisen_n", "Katı puanlamada bilgi skoru değişen katılımcı", 10, 0, R3),
-    ("kati|bilgi_skoru_payda", "Bilgi skoru hesaplanan katılımcı", 123, 0, R2),
-    ("skor|senaryo_skoru|ortalama", "Senaryo skoru ortalama", 1.728, 0.005, R2),
-    ("skor|senaryo_skoru|ss", "Senaryo skoru SS", 0.52939, 0.005, R2),
-    ("skor|bilmiyorum_sayisi|ortalama", "Bilmiyorum sayısı ortalama", 1.8943, 0.005, R2),
-    ("skor|farkindalik|ortalama", "Farkındalık ortalama", 4.1402, 0.005, R2),
-    ("skor|ozyeterlik|ortalama", "Öz-yeterlik ortalama", 3.3095, 0.005, R2),
-    ("skor|bariyer|ortalama", "Bariyer ortalama", 3.0417, 0.005, R2),
-    ("skor|bariyer|ss", "Bariyer SS", 0.71122, 0.005, R2),
-    ("alfa|farkindalik", "Farkındalık Cronbach alfa", 0.82014, 0.0005, R2),
-    ("alfa|ozyeterlik", "Öz-yeterlik Cronbach alfa", 0.65195, 0.0005, R2),
-    ("alfa|bariyer", "Bariyer Cronbach alfa", 0.58477, 0.0005, R2),
+def yuvarlama_hanesi(anahtar):
+    son = anahtar.split("|")[-1]
+    if son in ("p", "q") or son.endswith("_p"):
+        return 4
+    if son.endswith("yuzde") or "_yuzde" in anahtar:
+        return 1
+    if son in ("n", "payda", "olay") or son.endswith("_n") or anahtar == "toplam_katilimci":
+        return 0
+    if anahtar.startswith("skor_n|"):
+        return 0
+    if son == "r2" or anahtar.startswith("alfa|") or anahtar.startswith("cramer"):
+        return 3
+    return 2
 
-    # branş ve merkez karşılaştırmaları
-    ("bilgi|brans|Nefroloji|ortalama", "Nefrolog bilgi ortalama", 7.6957, 0.005, R2),
-    ("bilgi|brans|İç hastalıkları|ortalama", "İç hastalıkları bilgi ortalama", 6.6, 0.005, R2),
-    ("bilgi|brans|Pratisyen hekim|ortalama", "Pratisyen bilgi ortalama", 6.0, 0.005, R2),
-    ("bilgi|brans|kruskal_p", "Branşa göre Kruskal-Wallis p", 0.001996, 0.0005, R1),
-    ("bilgi|brans|Nefroloji vs Pratisyen hekim|bonferroni_p", "Nefrolog-pratisyen Bonferroni p", 0.00241, 0.00005, R2),
-    ("bilgi|brans|Nefroloji vs İç hastalıkları|bonferroni_p", "Nefrolog-iç hast. Bonferroni p", 0.156693, 0.00005, R2),
-    ("bilgi|merkez_4grup|kruskal_p", "Merkeze göre Kruskal-Wallis p", 0.005962, 0.0005, R1),
-    ("bilgi|merkez_4grup|Eğitim-Araştırma vs Devlet|bonferroni_p", "EAH-devlet Bonferroni p", 0.0273, 0.00005, R1),
-
-    # uygulama
-    ("tarama_istemis|n", "Tarama istemiş hekim", 31, 0, R2),
-    ("tarama_istemis|payda", "Tarama sorusunda payda", 111, 0, R2),
-    ("T3|tarama_sayisi|0|yuzde", "Hiç tarama istememiş %", 64.52, 0.05, R2),
-    ("T3|F2_transplant|yuzde", "F2 transplant %", 88.71, 0.05, R2),
-    ("T3|F2_rutin|yuzde", "F2 rutin tüm hastalar %", 2.42, 0.05, R2),
-    ("T3|pozitiflikte_yaklasim|Enfeksiyon hastalıkları /Göğüs Hastalıklarına yönlendiririm|yuzde",
-     "Pozitiflikte yönlendirme %", 92.8, 0.05, R2),
-    ("tarama|tb_olgusu|Evet|yuzde", "TB olgusu olanlarda tarama %", 78.95, 0.05, R2),
-    ("tarama|tb_olgusu|Hayır|yuzde", "TB olgusu olmayanlarda tarama %", 19.23, 0.05, R2),
-    ("tarama|yazili_protokol|Evet|yuzde", "Protokol var: tarama %", 46.15, 0.05, R2),
-    ("tarama|yazili_protokol|Hayır|yuzde", "Protokol yok: tarama %", 33.9, 0.05, R2),
-    ("tarama|yazili_protokol|Bilmiyorum|yuzde", "Protokolü bilmiyor: tarama %", 10.81, 0.05, R2),
-
-    # likert maddeleri
-    ("likert|C1|katiliyor_yuzde", "C1 katılıyor %", 77.778, 0.05, R2),
-    ("likert|C3|katiliyor_yuzde", "C3 katılıyor %", 71.429, 0.05, R2),
-    ("likert|C5|katiliyor_yuzde", "C5 katılıyor %", 36.508, 0.05, R2),
-    ("likert|C5|katilmiyor_yuzde", "C5 katılmıyor %", 34.921, 0.05, R2),
-    ("likert|G1|katiliyor_yuzde", "G1 katılıyor %", 36.8, 0.05, R2),
-    ("likert|G1|katilmiyor_yuzde", "G1 katılmıyor %", 36.8, 0.05, R2),
-    ("likert|G5|katilmiyor_yuzde", "G5 katılmıyor %", 50.0, 0.05, R2),
-    ("likert|G6|katiliyor_yuzde", "G6 katılıyor %", 76.8, 0.05, R2),
-    ("likert|G7|katiliyor_yuzde", "G7 katılıyor %", 43.548, 0.05, R2),
-    ("likert|G8|katiliyor_yuzde", "G8 katılıyor %", 71.2, 0.05, R2),
-
-    # bariyer skoru gruplara göre
-    ("aile|brans|bariyer|q", "Branşa göre bariyer düzeltilmiş p", 0.0211, 0.0001, R1),
-    ("aile|transplant_degerlendirme|bariyer|q", "Transplant değerlendirmesine göre bariyer düzeltilmiş p", 0.0211, 0.0001, R1),
-    ("bariyer|brans|Nefroloji|ortalama", "Nefrolog bariyer ortalama", 2.8776, 0.005, R2),
-    ("bariyer|brans|Nefroloji|ss", "Nefrolog bariyer SS", 0.6468, 0.005, R2),
-    ("bariyer|brans|Pratisyen hekim|ortalama", "Pratisyen bariyer ortalama", 3.1569, 0.005, R2),
-    ("bariyer|brans|Pratisyen hekim|ss", "Pratisyen bariyer SS", 0.8043, 0.005, R2),
-    ("bariyer|brans|İç hastalıkları|ortalama", "İç hastalıkları bariyer ortalama", 3.4286, 0.005, R2),
-    ("bariyer|brans|İç hastalıkları|ss", "İç hastalıkları bariyer SS", 0.5954, 0.005, R2),
-    ("bariyer|transplant_degerlendirme|Evet, rutin|ortalama", "Transplant rutin bariyer ortalama", 2.8783, 0.005, R2),
-    ("bariyer|transplant_degerlendirme|Evet, rutin|ss", "Transplant rutin bariyer SS", 0.6949, 0.005, R2),
-    ("bariyer|transplant_degerlendirme|Hayır|ortalama", "Transplant yok bariyer ortalama", 3.4667, 0.005, R2),
-    ("bariyer|transplant_degerlendirme|Hayır|ss", "Transplant yok bariyer SS", 0.5967, 0.005, R2),
-
-    # korelasyon ve TB olgusu
-    ("spearman|bilgi_skoru|ozyeterlik|rho", "Bilgi - öz-yeterlik rho", 0.21118, 0.0005, R2),
-    ("spearman|bilgi_skoru|ozyeterlik|p", "Bilgi - öz-yeterlik p", 0.019045, 0.0005, R2),
-    ("tb_olgusu|bilgi_skoru|p", "TB olgusu - bilgi MW p", 0.22604, 0.0005, R2),
-    ("bariyer_madde|G1|p", "G1 tarama isteyen-istemeyen p", 0.0028, 0.0001, R1),
-
-    # modeller (OLS, HC3, t tabanlı)
-    ("model_A|n", "Model A hekim", 120, 0, R2),
-    ("model_A|r2", "Model A R2", 0.14873, 0.0005, R2),
-    ("model_A|Pratisyen hekim|beta", "Model A pratisyen beta", -1.4296, 0.005, R2),
-    ("model_A|Pratisyen hekim|ga_alt", "Model A pratisyen GA alt", -2.5102, 0.005, R2),
-    ("model_A|Pratisyen hekim|ga_ust", "Model A pratisyen GA üst", -0.3490, 0.005, R2),
-    ("model_A|Pratisyen hekim|p", "Model A pratisyen p", 0.0100, 0.0001, R2),
-    ("model_A|İç hastalıkları|beta", "Model A iç hast. beta", -1.4419, 0.005, R2),
-    ("model_A|İç hastalıkları|ga_ust", "Model A iç hast. GA üst", 0.0763, 0.005, R2),
-    ("model_A|İç hastalıkları|p", "Model A iç hast. p", 0.0625, 0.0001, R2),
-    ("model_B|r2", "Model B R2", 0.15126, 0.0005, R2),
-    ("model_B|Devlet|beta", "Model B devlet beta", -1.4548, 0.005, R2),
-    ("model_B|Devlet|ga_alt", "Model B devlet GA alt", -2.4365, 0.005, R2),
-    ("model_B|Devlet|ga_ust", "Model B devlet GA üst", -0.4731, 0.005, R2),
-    ("model_B|Devlet|p", "Model B devlet p", 0.0040, 0.0001, R2),
-    ("model_B|Özel|beta", "Model B özel beta", -1.1785, 0.005, R2),
-    ("model_B|Özel|p", "Model B özel p", 0.0764, 0.0001, R2),
-    ("model_B|4-10|p", "Model B HD 4-10 yıl p", 0.0153, 0.0001, R2),
-    ("model_C|r2", "Model C R2", 0.17187, 0.0005, R2),
-    ("model_C|General practitioner|beta", "Model C pratisyen beta", -1.6903, 0.005, R2),
-    ("model_C|General practitioner|p", "Model C pratisyen p", 0.0028, 0.0001, R2),
-    ("model_C|Internist|beta", "Model C iç hast. beta", -1.6482, 0.005, R2),
-    ("model_C|Internist|p", "Model C iç hast. p", 0.0332, 0.0001, R2),
-    ("model_C|Nephrologist, state/private|beta", "Model C devlet/özel nefrolog beta", -1.1272, 0.005, R2),
-    ("model_C|Nephrologist, state/private|p", "Model C devlet/özel nefrolog p", 0.0677, 0.0001, R2),
-    ("model_A|genel_wald_p", "Model A branş genel Wald p", 0.01107, 0.0001, R1),
-    ("model_B|genel_wald_p", "Model B merkez genel Wald p", 0.006263, 0.0001, R1),
-    ("model_A_kati|Pratisyen hekim|beta", "Katı skorla model A pratisyen beta", -1.4733, 0.005, R1),
-    ("model_A_kati|Pratisyen hekim|p", "Katı skorla model A pratisyen p", 0.0072, 0.0001, R1),
-
-    # Firth
-    ("firth|n", "Firth modeli hekim", 109, 0, R1),
-    ("firth|olay", "Firth modeli olay", 30, 0, R1),
-    ("firth|tb_olgusu_var|OR", "Firth TB olgusu OR", 16.615, 0.005, R1),
-    ("firth|tb_olgusu_var|ga_alt", "Firth TB olgusu GA alt", 4.950, 0.005, R1),
-    ("firth|tb_olgusu_var|ga_ust", "Firth TB olgusu GA üst", 69.975, 0.005, R1),
-    ("firth|bilgi_skoru|OR", "Firth bilgi OR", 1.342, 0.005, R1),
-    ("firth|bilgi_skoru|ga_alt", "Firth bilgi GA alt", 1.006, 0.005, R1),
-    ("firth|bilgi_skoru|ga_ust", "Firth bilgi GA üst", 1.910, 0.005, R1),
-    ("firth|bilgi_skoru|p", "Firth bilgi p", 0.04424, 0.0001, R1),
-    ("firth|bariyer|OR", "Firth bariyer OR", 0.468, 0.005, R1),
-    ("firth|bariyer|ga_alt", "Firth bariyer GA alt", 0.211, 0.005, R1),
-    ("firth|bariyer|ga_ust", "Firth bariyer GA üst", 0.982, 0.005, R1),
-    ("firth|bariyer|p", "Firth bariyer p", 0.04442, 0.0001, R1),
-    ("firth|nefrolog|OR", "Firth nefrolog OR", 1.122, 0.005, R1),
-    ("firth|nefrolog|p", "Firth nefrolog p", 0.8397, 0.0001, R1),
-]
 
 satirlar = []
-for anahtar, aciklama, referans, tolerans, kaynak in referanslar:
-    bizim = sayilar.get(anahtar)
-    if bizim is None:
-        durum = "BULUNAMADI"
-        fark = None
-    else:
-        fark = abs(float(bizim) - float(referans))
-        durum = "uyuyor" if fark <= tolerans + 1e-9 else "UYMUYOR"
-    satirlar.append({"anahtar": anahtar, "aciklama": aciklama, "bizim_deger": bizim,
-                     "referans_deger": referans, "tolerans": tolerans, "fark": fark,
-                     "referans_kaynagi": kaynak, "durum": durum})
-
+for anahtar, r_degeri in R.items():
+    if anahtar not in sayilar:
+        continue
+    bizim = float(sayilar[anahtar])
+    hane = yuvarlama_hanesi(anahtar)
+    fark = abs(bizim - r_degeri)
+    uyuyor = fark <= 0.5 * 10 ** (-hane) + 1e-9
+    satirlar.append({"anahtar": anahtar, "python_degeri": bizim, "R_degeri": r_degeri,
+                     "yuvarlama_hanesi": hane, "fark": fark, "durum": "uyuyor" if uyuyor else "UYMUYOR"})
 defter = pd.DataFrame(satirlar)
+karsiligi_olmayan = sorted(k for k in sayilar if k not in R)
 
 
 # ---------------------------------------------------------------
-# word tablolarındaki hücreleri de kontrol ediyoruz
+# 2. tablo hücreleri
 # ---------------------------------------------------------------
-# satırlar ilk hücredeki metinle bulunuyor
+# beklenen metin R değerlerinden burada biçimlendiriliyor (04_tablolar.py'deki işlevler kullanılmıyor)
+
+def eksi(metin):
+    metin = re.sub(r"-(0(?:\.0+)?)(?![\d.])", r"\1", metin)
+    return metin.replace("-", "−")
 
 
-
-def satir_bul(tablo, baslangic, kacinci=0):
-    bulunan = [r for r in tablo.rows if r.cells[0].text.strip().startswith(baslangic)]
-    return [c.text.strip() for c in bulunan[kacinci].cells]
+def s2(x):
+    return eksi(f"{x:.2f}")
 
 
-tablo2 = Document(tablo_klasoru / "Table2.docx").tables[0]
-tablo3 = Document(tablo_klasoru / "Table3.docx").tables[0]
-ek_tablo1 = Document(tablo_klasoru / "Supplementary_Table_S1.docx").tables[0]
-ek_tablo2 = Document(tablo_klasoru / "Supplementary_Table_S2.docx").tables[0]
-ek_tablo3 = Document(tablo_klasoru / "Supplementary_Table_S3.docx").tables[0]
+def p3(p):
+    return "<0.001" if p < 0.001 else f"{p:.3f}"
 
-tablo_kontrolleri = [
-    ("Table 2, D5 doğru", satir_bul(tablo2, "D5.")[1], "53 (42.4)"),
-    ("Table 2, D6 doğru", satir_bul(tablo2, "D6.")[1], "56 (44.4)"),
-    ("Table 2, D3 p", satir_bul(tablo2, "D3.")[6], "0.001ᵃ"),
-    ("Table 2, bilgi skoru tümü", satir_bul(tablo2, "Knowledge score")[1], "7.05 ± 2.26"),
-    ("Table 2, bilgi skoru nefrolog", satir_bul(tablo2, "Knowledge score")[3], "7.70 ± 1.82"),
-    ("Table 2, bilgi skoru pratisyen", satir_bul(tablo2, "Knowledge score")[5], "6.00 ± 2.61"),
-    ("Table 3, model A pratisyen", " | ".join(satir_bul(tablo3, "General practitioner (ref. nephrologist)")[1:]),
-     "−1.43 | −2.51 to −0.35 | 0.010"),
-    ("Table 3, model A iç hast.", " | ".join(satir_bul(tablo3, "Internist (ref. nephrologist)")[1:]),
-     "−1.44 | −2.96 to 0.08 | 0.062"),
-    ("Table 3, model B devlet", " | ".join(satir_bul(tablo3, "State hospital")[1:]),
-     "−1.45 | −2.44 to −0.47 | 0.004"),
-    ("Table 3, model B özel", " | ".join(satir_bul(tablo3, "Private (ref. academic)")[1:]),
-     "−1.18 | −2.48 to 0.13 | 0.076"),
-    ("Table 3, Firth TB olgusu", " | ".join(satir_bul(tablo3, "Active TB case")[1:]),
-     "16.61 | 4.95 to 69.98 | <0.001"),
-    ("Table 3, Firth bilgi", " | ".join(satir_bul(tablo3, "Knowledge score, per 1 point")[1:]),
-     "1.34 | 1.01 to 1.91 | 0.044"),
-    ("Table 3, Firth bariyer", " | ".join(satir_bul(tablo3, "Barrier score, per 1 point")[1:]),
-     "0.47 | 0.21 to 0.98 | 0.044"),
-    # ek tablolar
-    ("Ek tablo S1, model C pratisyen (birincil)",
-     " | ".join(satir_bul(ek_tablo1, "General practitioner (ref. nephrologist, academic)")[1:3]),
-     "−1.69 (−2.78 to −0.60) | 0.003"),
-    ("Ek tablo S1, model A pratisyen (katı)",
-     " | ".join(satir_bul(ek_tablo1, "General practitioner (ref. nephrologist)")[3:5]),
-     "−1.47 (−2.54 to −0.41) | 0.007"),
-    ("Ek tablo S1, Firth bilgi (katı)",
-     " | ".join(satir_bul(ek_tablo1, "Knowledge score, per 1 point")[3:5]),
-     "1.31 (0.98 to 1.84) | 0.064"),
-    ("Ek tablo S2, branşa göre bilgi skoru", satir_bul(ek_tablo2, "Specialty")[1], "0.002 (0.033)"),
-    ("Ek tablo S2, branşa göre bariyer skoru", satir_bul(ek_tablo2, "Specialty")[5], "<0.001 (0.021)"),
-    ("Ek tablo S2, transplant değerlendirmesine göre bariyer skoru",
-     satir_bul(ek_tablo2, "Evaluation of transplant")[5], "<0.001 (0.021)"),
-    ("Ek tablo S3, G1", " | ".join(satir_bul(ek_tablo3, "G1.")[1:]), "3.61 ± 1.43 | 2.71 ± 1.32 | 0.003 | 0.020"),
-]
+
+def n_yuzde(n, yuzde):
+    return f"{int(round(n))} ({yuzde:.1f})"
+
+
+def ort_ss(ort, ss):
+    return f"{ort:.2f} ± {ss:.2f}"
+
+
+def tablo_oku(ad):
+    return Document(tablo_klasoru / f"{ad}.docx").tables[0]
+
+
+def satirlar_oku(tablo):
+    return [[c.text.strip() for c in r.cells] for r in tablo.rows]
+
 
 tablo_satirlari = []
-for aciklama, tablodaki, beklenen in tablo_kontrolleri:
-    tablo_satirlari.append({"aciklama": aciklama, "tablodaki": tablodaki, "beklenen": beklenen,
+
+
+def karsilastir(tablo_adi, satir_adi, tablodaki, beklenen):
+    tablo_satirlari.append({"tablo": tablo_adi, "satir": satir_adi, "tablodaki": tablodaki, "beklenen": beklenen,
                             "durum": "uyuyor" if tablodaki == beklenen else "UYMUYOR"})
+
+
+brans = ["Nefroloji", "İç hastalıkları", "Pratisyen hekim"]
+
+# Table 2: madde satırları ve skor satırları
+t2 = satirlar_oku(tablo_oku("Table2"))
+for q in [f"D{i}" for i in range(1, 11)] + ["E1", "E2"]:
+    satir = [s for s in t2 if s[0].startswith(q + ".")][0]
+    us = "ᵃ" if R[f"T2|{q}|fisher_kullanildi"] == 1 else ""
+    beklenen = [n_yuzde(R[f"T2|{q}|dogru_n"], R[f"T2|{q}|dogru_yuzde"]),
+                n_yuzde(R[f"T2|{q}|bilmiyorum_n"], R[f"T2|{q}|bilmiyorum_yuzde"])]
+    beklenen += [n_yuzde(R[f"T2|{q}|dogru_n|{b}"], R[f"T2|{q}|dogru_yuzde|{b}"]) for b in brans]
+    beklenen += [p3(R[f"T2|{q}|brans_p"]) + us]
+    karsilastir("Table 2", q, " | ".join(satir[1:]), " | ".join(beklenen))
+satir = [s for s in t2 if s[0].startswith("Knowledge score")][0]
+beklenen = [ort_ss(R["skor|bilgi_skoru|ortalama"], R["skor|bilgi_skoru|ss"]), ""]
+beklenen += [ort_ss(R[f"bilgi|brans|{b}|ortalama"], R[f"bilgi|brans|{b}|ss"]) for b in brans]
+beklenen += [p3(R["bilgi|brans|kruskal_p"]) + "ᵇ"]
+karsilastir("Table 2", "bilgi skoru", " | ".join(satir[1:]), " | ".join(beklenen))
+satir = [s for s in t2 if s[0].startswith("Scenario score")][0]
+beklenen = [ort_ss(R["skor|senaryo_skoru|ortalama"], R["skor|senaryo_skoru|ss"]), ""]
+beklenen += [ort_ss(R[f"senaryo|brans|{b}|ortalama"], R[f"senaryo|brans|{b}|ss"]) for b in brans]
+beklenen += [p3(R["senaryo|brans|kruskal_p"]) + "ᵇ"]
+karsilastir("Table 2", "senaryo skoru", " | ".join(satir[1:]), " | ".join(beklenen))
+dipnot = " ".join(p.text for p in Document(tablo_klasoru / "Table2.docx").paragraphs)
+karsilastir("Table 2", "dipnot KR-20", str(f"KR-20 = {R['kr20']:.2f}." in dipnot), "True")
+beklenen_cumle = (f"(n = {int(R['skor|bilgi_skoru|n'])}; {int(R['skor_n|bilgi_skoru|Nefroloji'])} nephrologists, "
+                  f"{int(R['skor_n|bilgi_skoru|İç hastalıkları'])} internists and "
+                  f"{int(R['skor_n|bilgi_skoru|Pratisyen hekim'])} general practitioners)")
+karsilastir("Table 2", "dipnot bilgi skoru n", str(beklenen_cumle in dipnot), "True")
+beklenen_cumle = (f"(n = {int(R['skor|senaryo_skoru|n'])}; {int(R['skor_n|senaryo_skoru|Nefroloji'])}, "
+                  f"{int(R['skor_n|senaryo_skoru|İç hastalıkları'])} and {int(R['skor_n|senaryo_skoru|Pratisyen hekim'])})")
+karsilastir("Table 2", "dipnot senaryo skoru n", str(beklenen_cumle in dipnot), "True")
+
+# tarama değişkeninin dışında kalanlar (Table 3 ve Table S3 dipnotları), Table 1 dipnotu
+haric_cumlesi = (f"did not remember the number of screenings (n = {int(R['tarama|haric_hatirlamiyor_n'])}) or who left "
+                 f"this question blank or marked two categories (n = {int(R['tarama|haric_tek_yanit_yok_n'])})")
+for tablo_adi, dosya in [("Table 3", "Table3"), ("Table S3", "Supplementary_Table_S3")]:
+    dipnot = " ".join(p.text for p in Document(tablo_klasoru / f"{dosya}.docx").paragraphs)
+    karsilastir(tablo_adi, "dipnot tarama dışında kalanlar", str(haric_cumlesi in dipnot), "True")
+dipnot = " ".join(p.text for p in Document(tablo_klasoru / "Table3.docx").paragraphs)
+karsilastir("Table 3", "dipnot bilgi skoru eksik",
+            str(f"a further {int(R['firth|eksik_bilgi_skoru_n'])} participants without a knowledge score" in dipnot), "True")
+karsilastir("Table 3", "tarama n = model n + eksikler",
+            str(int(R["tarama_istemis|payda"]) == int(R["firth|n"]) + int(R["firth|eksik_bilgi_skoru_n"])
+                + int(R["firth|eksik_bariyer_n"])), "True")
+dipnot = " ".join(p.text for p in Document(tablo_klasoru / "Table1.docx").paragraphs)
+karsilastir("Table 1", "dipnot hasta sayısı bilmiyorum",
+            str(f"{int(R['T1|hasta_sayisi|bilmiyorum_n'])} participants who answered “don't know”" in dipnot), "True")
+
+# tablo satır etiketi -> R'daki katsayı adı
+ols_A = [("Internist (ref. nephrologist)", "İç hastalıkları"), ("General practitioner (ref. nephrologist)", "Pratisyen hekim")]
+ols_B = [("State hospital (ref. academic)", "Devlet"), ("Private (ref. academic)", "Özel")]
+ols_ortak = [("HD experience ≤3 years (ref. >10 years)", "≤3"), ("HD experience 4–10 years (ref. >10 years)", "4-10"),
+             ("TB/LTBI training in the past 2 years", "egitim_var"), ("Written TB/LTBI protocol in the unit", "protokol_var"),
+             ("Routine evaluation of transplant candidates in the unit", "transplant_rutin")]
+ols_ortak3 = [("HD experience ≤3 years (ref. >10 years)", "≤3"), ("HD experience 4–10 years (ref. >10 years)", "4-10"),
+              ("TB/LTBI training in the past 2 years", "egitim_var"), ("Written protocol: yes (ref. no)", "protokol: Evet"),
+              ("Written protocol: don't know (ref. no)", "protokol: Bilmiyorum"),
+              ("Routine evaluation of transplant candidates in the unit", "transplant_rutin")]
+firth_etiket = {"tb_olgusu_var": "Active TB case in the unit, past 12 months",
+                "nefrolog": "Nephrologist (ref. internist or general practitioner)",
+                "bilgi_skoru": "Knowledge score, per 1 point", "bilgi_skoru_esnek": "Knowledge score, per 1 point",
+                "bariyer": "Barrier score, per 1 point",
+                "tb_evet": "Active TB case in the unit: yes (ref. no)",
+                "tb_bilmiyorum": "Active TB case in the unit: don't know (ref. no)",
+                "buyuk_unite": "More than 100 patients in the unit",
+                "transplant_rutin": "Routine evaluation of transplant candidates in the unit"}
+firth_bir = ["tb_olgusu_var", "nefrolog", "bilgi_skoru", "bariyer"]
+
+
+def uc_hucre(model, katsayi, tahmin):
+    return [s2(R[f"{model}|{katsayi}|{tahmin}"]),
+            f"{s2(R[f'{model}|{katsayi}|ga_alt'])} to {s2(R[f'{model}|{katsayi}|ga_ust'])}",
+            p3(R[f"{model}|{katsayi}|p"])]
+
+
+def iki_hucre(model, katsayi, tahmin):
+    a = uc_hucre(model, katsayi, tahmin)
+    return [f"{a[0]} ({a[1]})", a[2]]
+
+
+def blok_bul(satirlar, baslik_baslangici):
+    # başlık satırından sonraki satırları, bir sonraki birleşik başlık satırına kadar verir
+    i = [k for k, s in enumerate(satirlar) if s[0].startswith(baslik_baslangici)][0]
+    blok = []
+    for s in satirlar[i + 1:]:
+        if len(set(s)) == 1 and s[0] != "":
+            break
+        blok.append(s)
+    return satirlar[i][0], blok
+
+
+def blok_karsilastir(tablo_adi, satirlar, baslik, model, degiskenler, tahmin, bicim=uc_hucre, sutunlar=slice(1, 4), baslikta=None):
+    baslik_metni, blok = blok_bul(satirlar, baslik)
+    if baslikta is not None:
+        karsilastir(tablo_adi, f"{baslik} [başlık]", str(baslikta in baslik_metni), "True")
+    for etiket, katsayi in degiskenler:
+        satir = [s for s in blok if s[0] == etiket]
+        tablodaki = " | ".join(satir[0][sutunlar]) if satir else "SATIR YOK"
+        karsilastir(tablo_adi, f"{baslik} / {etiket}", tablodaki, " | ".join(bicim(model, katsayi, tahmin)))
+
+
+def n_olay(model):
+    return f"n = {int(R[f'{model}|n'])}; {int(R[f'{model}|olay'])} events"
+
+
+# Table 3
+t3 = satirlar_oku(tablo_oku("Table3"))
+blok_karsilastir("Table 3", t3, "Knowledge score, linear regression — Model A", "model_A", ols_A + ols_ortak, "beta",
+                 baslikta=f"n = {int(R['model_A|n'])}; R² = {R['model_A|r2']:.3f}")
+blok_karsilastir("Table 3", t3, "Knowledge score, linear regression — Model B", "model_B", ols_B + ols_ortak, "beta",
+                 baslikta=f"n = {int(R['model_B|n'])}; R² = {R['model_B|r2']:.3f}")
+blok_karsilastir("Table 3", t3, "Requested LTBI screening", "firth", [(firth_etiket[k], k) for k in firth_bir], "OR",
+                 baslikta=n_olay("firth"))
+
+# Supplementary Table S1: birincil ve alternatif puanlama yan yana
+e1 = satirlar_oku(tablo_oku("Supplementary_Table_S1"))
+satir = [s for s in e1 if s[0] == "Mean ± SD"][0]
+karsilastir("Table S1", "bilgi skoru", f"{satir[1]} | {satir[3]}",
+            f"{ort_ss(R['skor|bilgi_skoru|ortalama'], R['skor|bilgi_skoru|ss'])} | "
+            f"{ort_ss(R['skor|bilgi_skoru_esnek|ortalama'], R['skor|bilgi_skoru_esnek|ss'])}")
+for baslik, m, deg, tahmin in [("Knowledge score — Model A", "model_A", ols_A + ols_ortak, "beta"),
+                               ("Knowledge score — Model B", "model_B", ols_B + ols_ortak, "beta")]:
+    blok_karsilastir("Table S1 (birincil)", e1, baslik, m, deg, tahmin, bicim=iki_hucre, sutunlar=slice(1, 3))
+    blok_karsilastir("Table S1 (alternatif)", e1, baslik, m + "_esnek", deg, tahmin, bicim=iki_hucre, sutunlar=slice(3, 5))
+blok_karsilastir("Table S1 (birincil)", e1, "Requested LTBI screening", "firth",
+                 [(firth_etiket[k], k) for k in firth_bir], "OR", bicim=iki_hucre, sutunlar=slice(1, 3))
+blok_karsilastir("Table S1 (alternatif)", e1, "Requested LTBI screening", "firth_esnek",
+                 [(firth_etiket[k], k) for k in ["tb_olgusu_var", "nefrolog", "bilgi_skoru_esnek", "bariyer"]], "OR",
+                 bicim=iki_hucre, sutunlar=slice(3, 5))
+dipnot = " ".join(p.text for p in Document(tablo_klasoru / "Supplementary_Table_S1.docx").paragraphs)
+beklenen_cumle = (f"{int(R['coklu|hepsi_n'])} of {int(R['coklu|yanitlanan_madde_n']):,} item responses "
+                  f"({R['coklu|hepsi_yuzde']:.1f}%)")
+karsilastir("Table S1", "dipnot çoklu işaretleme, hepsi", str(beklenen_cumle in dipnot), "True")
+karsilastir("Table S1", "dipnot D1 TST ve IGRA birlikte",
+            str(f"In {int(R['coklu|d1_tst_igra_n'])} of these, TST and IGRA were marked together" in dipnot), "True")
+beklenen_cumle = (f"remaining {int(R['coklu|madde_yaniti_n'])} responses "
+                  f"({100 * R['coklu|madde_yaniti_n'] / R['coklu|yanitlanan_madde_n']:.1f}%)")
+karsilastir("Table S1", "dipnot kalan çoklu işaretleme", str(beklenen_cumle in dipnot), "True")
+karsilastir("Table S1", "çoklu işaretleme toplamı",
+            str(int(R["coklu|hepsi_n"]) == int(R["coklu|madde_yaniti_n"]) + int(R["coklu|d1_tst_igra_n"])), "True")
+beklenen_cumle = f"{int(R['esnek|bilgi_skoru_degisen_n'])} of {int(R['esnek|bilgi_skoru_payda'])} participants"
+karsilastir("Table S1", "dipnot skoru değişen", str(beklenen_cumle in dipnot), "True")
+
+# Supplementary Table S2: duyarlılık analizleri
+e2 = satirlar_oku(tablo_oku("Supplementary_Table_S2"))
+dipnot = " ".join(p.text for p in Document(tablo_klasoru / "Supplementary_Table_S2.docx").paragraphs)
+karsilastir("Table S2", "dipnot ünite büyüklüğünü bilmeyenler",
+            str(f"{int(R['firth|n'] - R['D5_unite_buyuklugu|n'])} participants who did not know the number of patients"
+                in dipnot), "True")
+firth_bloklari = [
+    ("Primary model", "firth", firth_bir),
+    ("A. ", "D1_tb_bilmiyorum_haric", firth_bir),
+    ("B. ", "D2_tb_uc_kategori", ["tb_evet", "tb_bilmiyorum", "nefrolog", "bilgi_skoru", "bariyer"]),
+    ("C. ", "D4_bariyersiz", ["tb_olgusu_var", "nefrolog", "bilgi_skoru"]),
+    ("D. ", "D5_unite_buyuklugu", firth_bir + ["buyuk_unite"]),
+    ("E. ", "D6_transplant", firth_bir + ["transplant_rutin"]),
+]
+for baslik, m, deg in firth_bloklari:
+    blok_karsilastir("Table S2", e2, baslik, m, [(firth_etiket[k], k) for k in deg], "OR", baslikta=n_olay(m))
+blok_karsilastir("Table S2", e2, "F. ", "D3_model_A_protokol_uc_kategori", ols_A + ols_ortak3, "beta",
+                 baslikta=f"n = {int(R['D3_model_A_protokol_uc_kategori|n'])}")
+blok_karsilastir("Table S2", e2, "G. ", "D3_model_B_protokol_uc_kategori", ols_B + ols_ortak3, "beta",
+                 baslikta=f"n = {int(R['D3_model_B_protokol_uc_kategori|n'])}")
+
+# Supplementary Table S3: bariyer maddeleri
+e3 = satirlar_oku(tablo_oku("Supplementary_Table_S3"))
+for m in ["G1", "G2", "G3a", "G3b", "G4", "G5", "G7"]:
+    satir = [s for s in e3 if s[0].startswith(m + ".")][0]
+    beklenen = [ort_ss(R[f"bariyer_madde|{m}|isteyen"], R[f"bariyer_madde|{m}|isteyen_ss"]),
+                ort_ss(R[f"bariyer_madde|{m}|istemeyen"], R[f"bariyer_madde|{m}|istemeyen_ss"]),
+                p3(R[f"bariyer_madde|{m}|p"]), p3(R[f"bariyer_madde|{m}|q"])]
+    karsilastir("Table S3", m, " | ".join(satir[1:]), " | ".join(beklenen))
+istemeyen_n = int(R["tarama_istemis|payda"] - R["tarama_istemis|n"])
+karsilastir("Table S3", "başlık n", " | ".join(e3[0][1:3]).replace("\n", " "),
+            f"Requested (n = {int(R['tarama_istemis|n'])}) | Did not request (n = {istemeyen_n})")
+
 tablo_defteri = pd.DataFrame(tablo_satirlari)
 
 
@@ -283,10 +306,18 @@ tablo_defteri = pd.DataFrame(tablo_satirlari)
 with pd.ExcelWriter(veri_klasoru / "sayi_defteri.xlsx") as yazici:
     defter.to_excel(yazici, sheet_name="sayilar", index=False)
     tablo_defteri.to_excel(yazici, sheet_name="tablo_hucreleri", index=False)
+    pd.DataFrame({"R_karsiligi_olmayan_anahtar": karsiligi_olmayan}).to_excel(yazici, sheet_name="karsilastirilmayanlar", index=False)
 
 print("sayılar:", (defter["durum"] == "uyuyor").sum(), "/", len(defter), "uyuyor")
 print("tablo hücreleri:", (tablo_defteri["durum"] == "uyuyor").sum(), "/", len(tablo_defteri), "uyuyor")
-sorunlu = pd.concat([defter[defter["durum"] != "uyuyor"], tablo_defteri[tablo_defteri["durum"] != "uyuyor"]])
-if len(sorunlu) > 0:
+print("python defterinde olup R tekrarında karşılığı olmayan sayı:", len(karsiligi_olmayan),
+      "(liste: sayi_defteri.xlsx, karsilastirilmayanlar sayfası)")
+sorunlu_sayi = defter[defter["durum"] != "uyuyor"]
+sorunlu_tablo = tablo_defteri[tablo_defteri["durum"] != "uyuyor"]
+if len(sorunlu_sayi) + len(sorunlu_tablo) > 0:
     print("\nUYMAYANLAR:")
-    print(sorunlu.to_string())
+    if len(sorunlu_sayi):
+        print(sorunlu_sayi.to_string())
+    if len(sorunlu_tablo):
+        print(sorunlu_tablo.to_string())
+    sys.exit(1)

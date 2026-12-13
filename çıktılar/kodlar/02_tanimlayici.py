@@ -1,12 +1,13 @@
 # 02_tanimlayici.py
-# python 3.11.17, paket sürümleri requirements.txt dosyasında
+# python 3.11.18, paket sürümleri requirements.txt dosyasında
 #
 # bu dosya 01'in ürettiği kodlanmış veriyi okur ve şunları hesaplar:
 #   katılımcı ve ünite özellikleri (tablo 1 için)
 #   bilgi ve senaryo maddeleri, skorlar ve iç tutarlılık (tablo 2 için)
 #   likert maddeleri, farkındalık, öz-yeterlik ve bariyer skorları (şekil 1 için)
-#   uygulama ve eğitim soruları (tablo 3 için)
-#   grup karşılaştırmaları, korelasyonlar ve keşifsel analizler
+#   uygulama ve eğitim soruları (tablo 4 için)
+#   grup karşılaştırmaları
+#   bariyer maddelerinin tarama isteyen ve istemeyenlerde karşılaştırılması (ek tablo S3)
 #
 # sonuçları iki yere kaydeder:
 #   çıktılar/veri/tanimlayici_sonuclar.xlsx  -> ayrıntılı tablolar
@@ -222,14 +223,14 @@ def ozet(sutun):
             "min": float(s.min()), "max": float(s.max())}
 
 skor_ozetleri = {}
-for sutun in ["bilgi_skoru", "bilgi_skoru_kati", "senaryo_skoru", "senaryo_skoru_kati",
+for sutun in ["bilgi_skoru", "bilgi_skoru_esnek", "senaryo_skoru", "senaryo_skoru_esnek",
               "farkindalik", "ozyeterlik", "bariyer", "bilmiyorum_sayisi"]:
     skor_ozetleri[sutun] = ozet(sutun)
     for anahtar, deger in skor_ozetleri[sutun].items():
         sayilar[f"skor|{sutun}|{anahtar}"] = deger
 tablolar["skor_ozetleri"] = pd.DataFrame(skor_ozetleri).T
 
-# birden fazla seçenek işaretlenmesi ve katı puanlamanın bilgi skoruna etkisi
+# birden fazla seçenek işaretlenmesi ve esnek puanlamanın bilgi skoruna etkisi
 coklu_sutunlari = [s + "_coklu" for s in bilgi_sorulari + ["E1", "E2"]]
 coklu = veri[coklu_sutunlari]
 sayilar["coklu|katilimci_n"] = int((coklu == 1).any(axis=1).sum())
@@ -238,11 +239,15 @@ sayilar["coklu|madde_yaniti_n"] = int((coklu == 1).values.sum())
 sayilar["coklu|yanitlanan_madde_n"] = int(coklu.notna().values.sum())
 sayilar["coklu|madde_yaniti_yuzde"] = round(sayilar["coklu|madde_yaniti_n"]
                                             / sayilar["coklu|yanitlanan_madde_n"] * 100, 1)
+# D1'de TST ve IGRA'nın birlikte işaretlendiği yanıtlar ve bunlarla birlikte bütün çoklu işaretlemeler
+sayilar["coklu|d1_tst_igra_n"] = int(veri["D1_tst_igra_birlikte"].sum())
+sayilar["coklu|hepsi_n"] = sayilar["coklu|madde_yaniti_n"] + sayilar["coklu|d1_tst_igra_n"]
+sayilar["coklu|hepsi_yuzde"] = round(sayilar["coklu|hepsi_n"] / sayilar["coklu|yanitlanan_madde_n"] * 100, 1)
 
-fark = (veri["bilgi_skoru"] - veri["bilgi_skoru_kati"]).dropna()
-sayilar["kati|bilgi_skoru_degisen_n"] = int((fark != 0).sum())
-sayilar["kati|bilgi_skoru_payda"] = int(len(fark))
-sayilar["kati|bilgi_skoru_degisen_yuzde"] = round(sayilar["kati|bilgi_skoru_degisen_n"] / len(fark) * 100, 1)
+fark = (veri["bilgi_skoru_esnek"] - veri["bilgi_skoru"]).dropna()
+sayilar["esnek|bilgi_skoru_degisen_n"] = int((fark != 0).sum())
+sayilar["esnek|bilgi_skoru_payda"] = int(len(fark))
+sayilar["esnek|bilgi_skoru_degisen_yuzde"] = round(sayilar["esnek|bilgi_skoru_degisen_n"] / len(fark) * 100, 1)
 
 # bilgi kategorileri
 kategori = frekans("bilgi_kategori", ["Low (0-4)", "Moderate (5-7)", "High (8-10)"])
@@ -265,15 +270,9 @@ sayilar["D5_tedavi_verilmez_yuzde"] = round((d5 == "Hiç tedavi verilmez").mean(
 d6 = veri["D6_yanit"].dropna()
 sayilar["D6_bobrek_tek_basina_yuzde"] = round((d6 == "İlacın böbrekten atılmaması").mean() * 100, 1)
 
-# D7'yi yanlış yanıtlayıp E1 senaryosunda doğru yaklaşımı seçenler
-d7_yanlis = veri[(veri["D7"] == 0) & veri["E1"].notna()]
-sayilar["D7_yanlis_n"] = int(len(d7_yanlis))
-sayilar["D7_yanlis_E1_dogru_n"] = int(d7_yanlis["E1"].sum())
-sayilar["D7_yanlis_E1_dogru_yuzde"] = round(float(d7_yanlis["E1"].mean() * 100), 1)
-
 
 # ---------------------------------------------------------------
-# 3. likert maddeleri ve alt ölçekler (şekil 1)
+# 3. likert maddeleri ve alt ölçekler (ek şekil)
 # ---------------------------------------------------------------
 likert_maddeleri = ["C1", "C2", "C3", "C4", "C5", "C6",
                     "G1", "G2", "G3a", "G3b", "G4", "G5", "G6", "G7", "G8"]
@@ -310,7 +309,7 @@ for ad, maddeler in {"farkindalik": ["C1", "C2", "C3"],
 
 
 # ---------------------------------------------------------------
-# 4. uygulama ve eğitim soruları (tablo 3)
+# 4. uygulama ve eğitim soruları (tablo 4)
 # ---------------------------------------------------------------
 tablo3_degiskenleri = {
     "tarama_sayisi": ["0", "1-5", "6-19", "20-50", ">50", "Hatırlamıyorum"],
@@ -348,6 +347,9 @@ s = veri["tarama_istemis"].dropna()
 sayilar["tarama_istemis|n"] = int(s.sum())
 sayilar["tarama_istemis|payda"] = int(len(s))
 sayilar["tarama_istemis|yuzde"] = round(float(s.mean() * 100), 1)
+# tarama değişkeninin dışında kalanlar: hatırlamayanlar ve tek bir yanıt vermeyenler (boş ya da çelişen)
+sayilar["tarama|haric_hatirlamiyor_n"] = int((veri["tarama_sayisi"] == "Hatırlamıyorum").sum())
+sayilar["tarama|haric_tek_yanit_yok_n"] = int(veri["tarama_sayisi"].isna().sum())
 sayilar["tarama_6_ve_ustu_yuzde"] = round(float(veri["tarama_sayisi"].isin(["6-19", "20-50", ">50"]).sum()
                                               / veri["tarama_sayisi"].notna().sum() * 100), 1)
 
@@ -379,28 +381,14 @@ for grup, sira in [("brans", brans_sira), ("merkez_4grup", ["Üniversite", "Eği
         p = stats.mannwhitneyu(x, y, alternative="two-sided").pvalue
         sayilar[f"bilgi|{grup}|{a} vs {b}|bonferroni_p"] = round(min(1.0, p * len(ciftler)), 4)
 
-# keşifsel grup karşılaştırmaları
-# 10 hekim/ünite özelliği x 5 skor = 50 test, benjamini-hochberg ile düzeltiliyor
-grup_degiskenleri = ["brans", "hekimlik_yili", "hd_deneyimi", "merkez_4grup", "hasta_sayisi",
-                     "izolasyon_alani", "egitim", "tb_olgusu", "transplant_degerlendirme", "yazili_protokol"]
-skorlar = ["bilgi_skoru", "senaryo_skoru", "farkindalik", "ozyeterlik", "bariyer"]
-aile = []
-for g in grup_degiskenleri:
-    for s in skorlar:
-        aile.append({"grup": g, "skor": s, "p": grup_testi(s, g)})
-aile = pd.DataFrame(aile)
-aile["q_bh"] = multipletests(aile["p"], method="fdr_bh")[1]
-tablolar["kesifsel_grup_karsilastirmalari"] = aile
-for _, satir in aile.iterrows():
-    sayilar[f"aile|{satir['grup']}|{satir['skor']}|p"] = round(float(satir["p"]), 4)
-    sayilar[f"aile|{satir['grup']}|{satir['skor']}|q"] = round(float(satir["q_bh"]), 4)
+# skorların hesaplanabildiği hekim sayıları (tablo 2 dipnotu)
+for skor in ["bilgi_skoru", "senaryo_skoru"]:
+    for b in ["Nefroloji", "İç hastalıkları", "Pratisyen hekim"]:
+        sayilar[f"skor_n|{skor}|{b}"] = int(veri[veri["brans"] == b][skor].notna().sum())
+sayilar["T1|hasta_sayisi|bilmiyorum_n"] = int(veri["hasta_sayisi_bilmiyorum"].sum())
 
-# bariyer skorunun branşa ve transplant değerlendirmesine göre dağılımı
-for grup in ["brans", "transplant_degerlendirme"]:
-    for g, alt in veri.groupby(grup)["bariyer"]:
-        alt = alt.dropna()
-        sayilar[f"bariyer|{grup}|{g}|ortalama"] = round(float(alt.mean()), 2)
-        sayilar[f"bariyer|{grup}|{g}|ss"] = round(float(alt.std()), 2)
+# senaryo skorunun branşa göre karşılaştırılması (tablo 2'deki p değeri)
+sayilar["senaryo|brans|kruskal_p"] = round(float(grup_testi("senaryo_skoru", "brans")), 4)
 
 # ünitesinde TB olgusu olan ve olmayanlarda bilgi skoru
 x = veri[veri["tb_olgusu"] == "Evet"]["bilgi_skoru"].dropna()
@@ -411,16 +399,7 @@ sayilar["tb_olgusu|bilgi_skoru|p"] = round(float(stats.mannwhitneyu(x, y, altern
 
 
 # ---------------------------------------------------------------
-# 6. bilgi skoru ile öz-yeterlik arasındaki korelasyon
-# ---------------------------------------------------------------
-alt = veri[["bilgi_skoru", "ozyeterlik"]].dropna()
-rho, p = stats.spearmanr(alt["bilgi_skoru"], alt["ozyeterlik"])
-sayilar["spearman|bilgi_skoru|ozyeterlik|rho"] = round(float(rho), 3)
-sayilar["spearman|bilgi_skoru|ozyeterlik|p"] = round(float(p), 4)
-
-
-# ---------------------------------------------------------------
-# 7. LTBI taraması istemiş olmanın ünite özelliklerine göre dağılımı
+# 6. LTBI taraması istemiş olmanın ünite özelliklerine göre dağılımı
 # ---------------------------------------------------------------
 for grup, sira in [("tb_olgusu", ["Evet", "Hayır", "Bilmiyorum"]),
                    ("yazili_protokol", ["Evet", "Hayır", "Bilmiyorum"])]:
@@ -438,9 +417,10 @@ for grup, sira in [("tb_olgusu", ["Evet", "Hayır", "Bilmiyorum"]),
 
 
 # ---------------------------------------------------------------
-# 8. keşifsel analizler
+# 7. bariyer maddeleri (ek tablo S3)
 # ---------------------------------------------------------------
 # bariyer maddelerinin tarama isteyen ve istemeyenlerde tek tek karşılaştırılması
+# yedi karşılaştırma benjamini-hochberg ile düzeltiliyor
 bariyer_satirlari = []
 for madde in ["G1", "G2", "G3a", "G3b", "G4", "G5", "G7"]:
     x = veri[veri["tarama_istemis"] == 1][madde].dropna()
@@ -459,7 +439,7 @@ for _, satir in bariyer_tablosu.iterrows():
 
 
 # ---------------------------------------------------------------
-# 9. kaydetme
+# 8. kaydetme
 # ---------------------------------------------------------------
 with pd.ExcelWriter(veri_klasoru / "tanimlayici_sonuclar.xlsx") as yazici:
     for ad, tablo in tablolar.items():

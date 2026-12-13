@@ -1,21 +1,21 @@
 # 03_modeller.py
-# python 3.11.17, paket sürümleri requirements.txt dosyasında
+# python 3.11.18, paket sürümleri requirements.txt dosyasında
 #
 # bu dosya çok değişkenli modelleri kurar
 #
 #   bilgi skoru için doğrusal regresyon (OLS), hata terimleri HC3 ile sağlamlaştırıldı
 #     model A: branş
 #     model B: merkez tipi (akademik / devlet / özel)
-#     model C: branş ve merkezin birleşimi olan çalışma ortamı (keşifsel)
-#     üç modelde de aynı düzeltme değişkenleri var:
+#     iki modelde de aynı düzeltme değişkenleri var:
 #       HD deneyimi, son iki yılda TB/LTBI eğitimi, yazılı protokol, rutin transplant değerlendirmesi
 #     branş ve merkez aynı modele konmuyor
 #
 #   son 12 ayda en az bir LTBI taraması istemiş olmak için Firth lojistik regresyon
-#     firthlogist paketi ile
-#     güven aralıkları profil olabilirlik, p değerleri cezalı olabilirlik oranı testi ile hesaplanıyor
+#     firthmodels paketi ile
+#     güven aralıkları profil cezalı olabilirlik, p değerleri cezalı olabilirlik oranı testi ile hesaplanıyor
 #
-#   duyarlılık analizi: aynı modeller katı puanlanmış bilgi skoru ile
+#   duyarlılık analizi: aynı modeller esnek puanlanmış bilgi skoru ile
+#   (diğer duyarlılık analizleri 07_duyarlilik.py dosyasında)
 #
 # sonuçlar:
 #   çıktılar/veri/model_sonuclari.xlsx
@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
-from firthlogist import FirthLogisticRegression
+from firthmodels import FirthLogisticRegression
 
 kod_klasoru = Path(__file__).resolve().parent
 veri_klasoru = kod_klasoru.parent / "veri"
@@ -41,18 +41,16 @@ tablolar = {}
 # ---------------------------------------------------------------
 # referans kategoriler
 # ---------------------------------------------------------------
-# branşta nefroloji, merkezde akademik, çalışma ortamında akademik merkezde nefrolog,
-# HD deneyiminde 10 yıldan uzun çalışanlar referans
+# branşta nefroloji, merkezde akademik, HD deneyiminde 10 yıldan uzun çalışanlar referans
 
 brans = 'C(brans, Treatment("Nefroloji"))'
 merkez = 'C(merkez_3grup, Treatment("Akademik"))'
-ortam = 'C(calisma_ortami, Treatment("Nephrologist, academic"))'
 hd = 'C(hd_deneyimi_3grup, Treatment(">10"))'
 
 duzeltme = f" + {hd} + egitim_var + protokol_var + transplant_rutin"
 
-# üç model de bütün model değişkenleri tam olan aynı hekimlerde kuruluyor
-model_degiskenleri = ["bilgi_skoru", "bilgi_skoru_kati", "brans", "merkez_3grup", "calisma_ortami",
+# iki model de bütün model değişkenleri tam olan aynı hekimlerde kuruluyor
+model_degiskenleri = ["bilgi_skoru", "bilgi_skoru_esnek", "brans", "merkez_3grup",
                       "hd_deneyimi_3grup", "egitim_var", "protokol_var", "transplant_rutin"]
 tam_veri = veri.dropna(subset=model_degiskenleri).copy()
 
@@ -104,12 +102,10 @@ def ols_kur(ad, sonuc, ana_degisken):
 
 ols_kur("model_A", "bilgi_skoru", brans)
 ols_kur("model_B", "bilgi_skoru", merkez)
-ols_kur("model_C", "bilgi_skoru", ortam)
 
-# duyarlılık: aynı üç model katı puanlama ile
-ols_kur("model_A_kati", "bilgi_skoru_kati", brans)
-ols_kur("model_B_kati", "bilgi_skoru_kati", merkez)
-ols_kur("model_C_kati", "bilgi_skoru_kati", ortam)
+# duyarlılık: aynı iki model esnek puanlama ile
+ols_kur("model_A_esnek", "bilgi_skoru_esnek", brans)
+ols_kur("model_B_esnek", "bilgi_skoru_esnek", merkez)
 
 
 # ---------------------------------------------------------------
@@ -124,17 +120,19 @@ def firth_kur(ad, aciklayicilar):
     X = model_verisi[aciklayicilar].values.astype(float)
     y = model_verisi["tarama_istemis"].values.astype(int)
 
-    model = FirthLogisticRegression(max_iter=200, max_halfstep=0, pl_max_iter=300,
-                                    pl_max_halfstep=0, tol=1e-6, wald=False)
+    # yakınsama ölçütleri paketin varsayılanından sıkı tutuluyor
+    model = FirthLogisticRegression(max_iter=500, gtol=1e-7, xtol=1e-7)
     model.fit(X, y)
+    model.lrt()
+    # güven aralıklarında sabit terim en sonda
+    guven = np.asarray(model.conf_int(method="pl"))
 
-    # güven aralıkları ve p değerlerinde sabit terim en sonda
     tablo = pd.DataFrame({
         "beta": model.coef_,
         "OR": np.exp(model.coef_),
-        "ga_alt": np.exp(model.ci_[:len(aciklayicilar), 0]),
-        "ga_ust": np.exp(model.ci_[:len(aciklayicilar), 1]),
-        "p": model.pvals_[:len(aciklayicilar)],
+        "ga_alt": np.exp(guven[:len(aciklayicilar), 0]),
+        "ga_ust": np.exp(guven[:len(aciklayicilar), 1]),
+        "p": model.lrt_pvalues_[:len(aciklayicilar)],
     }, index=aciklayicilar)
 
     tablolar[ad] = tablo.round(6)
@@ -150,14 +148,19 @@ def firth_kur(ad, aciklayicilar):
 
 firth_kur("firth", ["tb_olgusu_var", "nefrolog", "bilgi_skoru", "bariyer"])
 
-# duyarlılık: katı bilgi skoru ile
-firth_kur("firth_kati", ["tb_olgusu_var", "nefrolog", "bilgi_skoru_kati", "bariyer"])
+# duyarlılık: esnek bilgi skoru ile
+firth_kur("firth_esnek", ["tb_olgusu_var", "nefrolog", "bilgi_skoru_esnek", "bariyer"])
 
 # modele giren hekimlerde TB olgusu ile tarama arasındaki çapraz tablo
 firth_verisi = veri.dropna(subset=["tarama_istemis", "tb_olgusu_var", "nefrolog", "bilgi_skoru", "bariyer"])
 capraz = pd.crosstab(firth_verisi["tb_olgusu_var"], firth_verisi["tarama_istemis"])
 tablolar["firth_capraz_tablo"] = capraz
 sayilar["firth|en_kucuk_hucre"] = int(capraz.values.min())
+
+# tarama yanıtı olup modele giremeyenler: bilgi skoru ya da bariyer skoru eksik
+tarama_yaniti_olan = veri.dropna(subset=["tarama_istemis"])
+sayilar["firth|eksik_bilgi_skoru_n"] = int(tarama_yaniti_olan["bilgi_skoru"].isna().sum())
+sayilar["firth|eksik_bariyer_n"] = int(tarama_yaniti_olan["bariyer"].isna().sum())
 
 
 # ---------------------------------------------------------------
@@ -171,6 +174,6 @@ with open(veri_klasoru / "sayilar_03.json", "w", encoding="utf-8") as dosya:
     json.dump(sayilar, dosya, ensure_ascii=False, indent=1)
 
 print("modeller tamamlandı, model hekim sayısı:", len(tam_veri))
-for ad in ["model_A", "model_B", "model_C", "firth"]:
+for ad in ["model_A", "model_B", "firth"]:
     print("\n", ad)
     print(tablolar[ad].round(3).to_string())
